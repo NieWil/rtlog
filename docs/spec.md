@@ -353,6 +353,7 @@ The decoder (`rtlog-decode`, a library plus the `rtlog` CLI) turns a stream and 
 | systemd journal | `--out journald`, `--journald-socket <path>` | one journal entry per record, finished span, drop report, gap and crash, in the Journal Export Format (for `systemd-journal-remote`) or sent to `systemd-journald` on its native socket: `MESSAGE`, `PRIORITY`, `SYSLOG_IDENTIFIER`, `CODE_FILE`, `CODE_LINE` and `RTLOG_*` fields ([guide](journald.md)) |
 | Syslog | `--out syslog` | one RFC 5424 line per record, finished span, drop report, gap and crash; severity from the level, the context name as process ID, the site ID as message ID, and level, file, line, module and target time as structured data ([guide](syslog.md)) |
 | Frame by frame | library (`stream::Session::decode_frame`) | for in-process consumers such as the stdout mode |
+| Live text | `--follow`, library (`follow::Follower`, `follow::follow`) | text lines from a stream that is still arriving (a growing file, standard input), in arrival order; an incomplete frame waits for its bytes, a bad one becomes a gap at the next resync frame |
 
 ## 10. Integration with open logging ecosystems
 

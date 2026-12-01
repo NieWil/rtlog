@@ -132,6 +132,7 @@ Every output format is an exporter in the decoder, so adding one costs the progr
 | Exporter | State |
 | --- | --- |
 | Text, JSON lines, Perfetto timeline | Built (`rtlog decode --out text\|json\|perfetto`) |
+| Text while the stream arrives (a growing file, a pipe from a serial port) | Built (`rtlog decode --follow`, [reference](https://github.com/NieWil/rtlog/blob/main/docs/reference.md#follow-a-stream)) |
 | syslog (RFC 5424 lines) | Built (`rtlog decode --out syslog`, [guide](https://github.com/NieWil/rtlog/blob/main/docs/syslog.md)) |
 | OpenTelemetry logs (OTLP JSON lines) | Built (`rtlog decode --out otlp-json`, [guide](https://github.com/NieWil/rtlog/blob/main/docs/opentelemetry.md)) |
 | systemd journal (entries to a file, or sent to `systemd-journald`) | Built (`rtlog decode --out journald`, `--journald-socket`, [guide](https://github.com/NieWil/rtlog/blob/main/docs/journald.md)) |

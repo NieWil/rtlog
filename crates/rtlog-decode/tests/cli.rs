@@ -996,3 +996,139 @@ fn fields_chooses_what_a_text_line_shows() {
         "{err}"
     );
 }
+
+/// Runs `rtlog decode` with `bytes` on standard input.
+fn decode_stdin(contract: &Path, bytes: &[u8], extra: &[&str]) -> Output {
+    use std::io::Write;
+    let mut child = rtlog_cmd()
+        .arg("decode")
+        .args(extra)
+        .arg("--contract")
+        .arg(contract)
+        .arg("-")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_dash_reads_the_stream_from_standard_input() {
+    let dir = Scratch::new("stdin");
+    let (contract, stream) = dir.contract_and_stream();
+    let from_file = succeeded(&decode(&contract, &stream, &[]));
+    let out = decode_stdin(&contract, capture(), &[]);
+    assert_eq!(succeeded(&out), from_file);
+    assert!(text(&out.stderr).contains(" records, "), "{out:?}");
+}
+
+#[test]
+fn follow_prints_standard_input_as_it_arrives_and_ends_with_it() {
+    let dir = Scratch::new("follow-stdin");
+    let (contract, _) = dir.contract_and_stream();
+    let out = decode_stdin(&contract, capture(), &["--follow"]);
+    let stdout = succeeded(&out);
+    assert!(stdout.contains("cli speed=1200 ok=true"), "{stdout}");
+    assert!(stdout.contains("cli temp=81"), "{stdout}");
+    assert!(stdout.contains("▶ cli.step"), "{stdout}");
+
+    // An input cut inside a frame: what decoded is printed, and the command fails.
+    let bytes = capture();
+    let out = decode_stdin(&contract, &bytes[..bytes.len() - 1], &["--follow"]);
+    assert!(failed(&out).contains("-: stopped early: "), "{out:?}");
+    assert!(text(&out.stdout).contains("cli speed=1200"), "{out:?}");
+
+    // Not an rtlog stream.
+    let out = decode_stdin(&contract, &[0u8; 64], &["--follow"]);
+    assert!(failed(&out).contains("-: not an rtlog stream"), "{out:?}");
+}
+
+#[test]
+fn follow_waits_for_a_file_to_grow_until_it_has_been_idle() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = Scratch::new("follow-file");
+    let (contract, _) = dir.contract_and_stream();
+    let bytes = capture();
+    // All but the last byte now, that byte once the first line is out: without
+    // it the last frame is incomplete and the command would fail.
+    let cut = bytes.len() - 1;
+    let stream = dir.file("grow.rtlog", &bytes[..cut]);
+    let mut child = rtlog_cmd()
+        .args(["decode", "--follow", "--until-idle", "2", "--contract"])
+        .arg(&contract)
+        .arg(&stream)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let first = lines.next().unwrap().unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&stream)
+        .unwrap()
+        .write_all(&bytes[cut..])
+        .unwrap();
+    let rest: Vec<String> = lines.map(Result::unwrap).collect();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let all = format!("{first}\n{}", rest.join("\n"));
+    assert!(all.contains("cli temp=81"), "{all}");
+    assert!(text(&out.stderr).contains(" records, "), "{out:?}");
+}
+
+#[test]
+fn follow_writes_to_a_file_and_refuses_what_it_cannot_do() {
+    let dir = Scratch::new("follow-opts");
+    let (contract, stream) = dir.contract_and_stream();
+    let target = dir.0.join("live.txt");
+    let out = decode(
+        &contract,
+        &stream,
+        &[
+            "--follow",
+            "--until-idle",
+            "0",
+            "-o",
+            target.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(succeeded(&out), "");
+    assert!(std::fs::read_to_string(&target)
+        .unwrap()
+        .contains("cli temp=81"));
+    assert!(text(&out.stderr).contains(&format!(" -> {}", target.display())));
+
+    let out = decode(&contract, &stream, &["--follow", "--out", "json"]);
+    assert!(
+        failed(&out).contains("--follow prints text lines"),
+        "{out:?}"
+    );
+    let out = decode(
+        &contract,
+        &stream,
+        &["--follow", "--out", "text", "--until-idle", "0"],
+    );
+    assert!(succeeded(&out).contains("cli temp=81"));
+    let out = decode(&contract, &stream, &["--until-idle", "1"]);
+    assert!(
+        failed(&out).contains("--until-idle needs --follow"),
+        "{out:?}"
+    );
+    for bad in ["soon", "-1", "inf"] {
+        let out = decode(&contract, &stream, &["--follow", "--until-idle", bad]);
+        assert!(failed(&out).contains("expected seconds"), "{out:?}");
+    }
+    let out = decode(&contract, &dir.0.join("absent.rtlog"), &["--follow"]);
+    assert!(failed(&out).contains("absent.rtlog: "), "{out:?}");
+    let unwritable = dir.0.join("no-such-dir").join("live.txt");
+    let out = decode(
+        &contract,
+        &stream,
+        &["--follow", "-o", unwritable.to_str().unwrap()],
+    );
+    assert!(failed(&out).contains("live.txt: "), "{out:?}");
+}

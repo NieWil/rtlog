@@ -62,7 +62,7 @@ To stdout, or to a file with `-o`:
 rtlog decode --contract app.contract.jsonl app.rtlog --out syslog -o app.syslog
 ```
 
-Each line is a complete RFC 5424 message, so a tool that reads such messages from a file or a pipe can take them as they are. `rtlog` does not yet open a connection to a syslog daemon itself: sending over UDP, TCP or a Unix socket, and following a capture while it grows, are on the [roadmap](roadmap.md) (sections 10 and 12d).
+Each line is a complete RFC 5424 message, so a tool that reads such messages from a file or a pipe can take them as they are. `rtlog` does not yet open a connection to a syslog daemon itself: sending over UDP, TCP or a Unix socket, and following a capture while it grows in this format (`--follow` prints text only), are on the [roadmap](roadmap.md) (sections 10 and 12d).
 
 The format is checked in CI against the grammar of RFC 5424 on the fields rtlog fills. It has not been run against rsyslog or syslog-ng yet; if a daemon refuses a line, please open an issue with the line.
 

@@ -10,7 +10,7 @@ What rtlog does not do yet. The [specification](spec.md) describes only what is 
 - Per-module runtime levels (`RTLOG=mycrate::net=debug`), like `env_logger`.
 - `log` and `tracing` backends (`rtlog-log`, `rtlog-tracing`) so dependencies' logs flow into the same stream; a `defmt::Logger` for defmt-instrumented dependencies.
 - An `rtlog::init()` convenience for `std` applications (drain plus crash handler plus contract file in one call).
-- Contract delivery: a contract store keyed by hash (`~/.rtlog/contracts/`), optional contract embedded in the stream for `std` targets where size does not matter, and `--follow` live decoding.
+- Contract delivery: a contract store keyed by hash (`~/.rtlog/contracts/`), optional contract embedded in the stream for `std` targets where size does not matter, and `--follow` on other outputs than text.
 
 ## 4. Contract and site IDs
 
@@ -62,7 +62,7 @@ What rtlog does not do yet. The [specification](spec.md) describes only what is 
 ## 9. Host decoder
 
 - A reorder window when merging contexts (today items are sorted by timestamp after decoding the whole capture; the stdout mode prints in arrival order).
-- Live mode: `rtlog decode --follow` on RTT, a serial port, UDP or a growing file.
+- Live mode: `rtlog decode --follow` on RTT, a serial port opened by `rtlog` itself and UDP (built: a growing file and standard input, text output; [reference](reference.md#follow-a-stream)); live JSON lines, and a reorder window so live lines are sorted across contexts.
 - Contract auto-location by hash.
 - `cargo fuzz` targets for the decoder in CI (today: a mutation test over corrupted and truncated streams, `tests/malformed.rs`).
 
@@ -150,7 +150,7 @@ A bridge for the `log` crate does not show the saving: `log` hands the logger an
 
 **12d. Live workflow** (sections 8b and 9)
 
-1. `rtlog decode --follow` on a growing file and on stdin. 2. On a serial port. 3. On RTT through probe-rs. 4. `cargo rtlog run`: flash, attach, decode live.
+1. `rtlog decode --follow` on a growing file and on stdin (built). 2. On a serial port. 3. On RTT through probe-rs. 4. `cargo rtlog run`: flash, attach, decode live.
 
 **12e. Installation**
 
@@ -172,7 +172,7 @@ They come after the `.deb` files the release workflow builds today (`rtlog`, `rt
 
 ## Release plan
 
-1. **v0.4**: `derive(Log)` and the `Display` escape hatch; the `log` bridge; inline-capture support or a `{name}` rewrite; `--follow` on files and stdin (12d.1); sending syslog lines to a daemon (section 10, step 1); printf-style placeholders in C and the Zephyr reference application measured and ported (12a.1–3); README screenshot and package-manager installs for the CLI (12e.1–2, 12f.1–2).
+1. **v0.4**: `derive(Log)` and the `Display` escape hatch; the `log` bridge; inline-capture support or a `{name}` rewrite; sending syslog lines to a daemon (section 10, step 1); printf-style placeholders in C and the Zephyr reference application measured and ported (12a.1–3); README screenshot and package-manager installs for the CLI (12e.1–2, 12f.1–2).
 2. **v0.5**: `tracing` bridge; per-module levels; contract store by hash; `DropOldest`; the defmt firmware and the Linux service ported (12a.4–5); host comparison harness (12b.1); `--follow` on serial and RTT (12d.2–3); OTLP over HTTP (section 10, step 2); distribution package names, RPM packages and the apt and dnf repositories (12g.1–3).
 3. **v0.6**: MCU crash capture; UDP and shared-memory transports; `elf16` IDs; Cortex-M cycle test on hardware; board comparison against defmt and Zephyr logging (12b.2); `cargo rtlog run` (12d.4); vcpkg, Conan and Zephyr module listing (12e.3–4); spans as OpenTelemetry traces (section 10, step 3); AUR and Yocto layer (12g.4).
 4. **v1.0**: wire format frozen, contract schema versioned and the stability promise written (12f.5), bench suite published with a hardware-measured Cortex-M budget and the reference-application table per release (12a.6, 12b.3). After it, submission to Debian, Fedora and EPEL, Arch and meta-openembedded (12g.5).

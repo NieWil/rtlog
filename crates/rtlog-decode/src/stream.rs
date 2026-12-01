@@ -206,6 +206,10 @@ pub struct Session<'c> {
     header: Header,
     clocks: HashMap<u32, u64>,
     names: HashMap<u32, String>,
+    /// The clock the frame being parsed advanced, and its value before:
+    /// what [`next_live`](Self::next_live) puts back when the frame is not
+    /// whole yet.
+    undo: Option<(u32, Option<u64>)>,
     /// The header's contract hash did not match and decoding was forced.
     pub mismatched: bool,
 }
@@ -216,6 +220,16 @@ struct Cursor<'b> {
     pos: usize,
     start: usize,
     base: usize,
+    /// A read went past the end of `bytes`: the frame may only be incomplete.
+    short: bool,
+}
+
+/// Why [`Session::next_live`] returned no event.
+pub(crate) enum Partial {
+    /// The bytes end inside the frame; more may complete it.
+    NeedMore,
+    /// The frame is invalid.
+    Bad(DecodeError),
 }
 
 impl<'b> Cursor<'b> {
@@ -227,10 +241,10 @@ impl<'b> Cursor<'b> {
     }
 
     fn take(&mut self, n: usize, what: &str) -> Result<&'b [u8], DecodeError> {
-        let s = self
-            .bytes
-            .get(self.pos..self.pos + n)
-            .ok_or_else(|| self.bad(format!("truncated {what}")))?;
+        let Some(s) = self.bytes.get(self.pos..self.pos + n) else {
+            self.short = true;
+            return Err(self.bad(format!("truncated {what}")));
+        };
         self.pos += n;
         Ok(s)
     }
@@ -248,8 +262,13 @@ impl<'b> Cursor<'b> {
     }
 
     fn varint(&mut self, what: &str) -> Result<u64, DecodeError> {
-        let (v, n) = varint::decode(&self.bytes[self.pos.min(self.bytes.len())..])
-            .ok_or_else(|| self.bad(format!("bad {what}")))?;
+        let rest = &self.bytes[self.pos.min(self.bytes.len())..];
+        let Some((v, n)) = varint::decode(rest) else {
+            // Fewer bytes than the longest varint, all with the continuation
+            // bit: it is cut, not invalid.
+            self.short = rest.len() < varint::MAX_U64;
+            return Err(self.bad(format!("bad {what}")));
+        };
         self.pos += n;
         Ok(v)
     }
@@ -282,6 +301,7 @@ impl<'c> Session<'c> {
             header,
             clocks: HashMap::new(),
             names: HashMap::new(),
+            undo: None,
             mismatched,
         })
     }
@@ -311,6 +331,7 @@ impl<'c> Session<'c> {
     fn timed(&mut self, c: &mut Cursor<'_>) -> Result<(u64, u32), DecodeError> {
         let delta = c.varint("timestamp")?;
         let ctx = c.ctx()?;
+        self.undo = Some((ctx, self.clocks.get(&ctx).copied()));
         let ticks = self.clocks.entry(ctx).or_insert(0);
         *ticks = ticks.saturating_add(delta);
         let hz = u128::from(self.header.clock_hz.max(1));
@@ -319,7 +340,7 @@ impl<'c> Session<'c> {
     }
 
     /// Parse the event starting at `bytes[pos]`; returns it and the new position.
-    fn next_in(
+    pub(crate) fn next_in(
         &mut self,
         bytes: &[u8],
         pos: usize,
@@ -330,7 +351,49 @@ impl<'c> Session<'c> {
             pos,
             start: pos,
             base,
+            short: false,
         };
+        let ev = self.frame(&mut c)?;
+        Ok((ev, c.pos))
+    }
+
+    /// [`next_in`](Self::next_in) for a stream that is still arriving: a frame
+    /// the bytes end inside of is [`Partial::NeedMore`] and leaves the session
+    /// as it was, so the same position can be parsed again with more bytes.
+    pub(crate) fn next_live(
+        &mut self,
+        bytes: &[u8],
+        pos: usize,
+        base: usize,
+    ) -> Result<(Event<'c>, usize), Partial> {
+        let mut c = Cursor {
+            bytes,
+            pos,
+            start: pos,
+            base,
+            short: false,
+        };
+        self.undo = None;
+        match self.frame(&mut c) {
+            Ok(ev) => Ok((ev, c.pos)),
+            Err(_) if c.short => {
+                match self.undo.take() {
+                    Some((ctx, Some(ticks))) => {
+                        self.clocks.insert(ctx, ticks);
+                    }
+                    Some((ctx, None)) => {
+                        self.clocks.remove(&ctx);
+                    }
+                    None => {}
+                }
+                Err(Partial::NeedMore)
+            }
+            Err(e) => Err(Partial::Bad(e)),
+        }
+    }
+
+    /// Parse the event at the cursor.
+    fn frame(&mut self, c: &mut Cursor<'_>) -> Result<Event<'c>, DecodeError> {
         let id = c.u32("site ID")?;
         let ev = match id {
             wire::CTRL_CTX_REGISTER => {
@@ -365,7 +428,7 @@ impl<'c> Session<'c> {
                 Event::CtxTime { ctx, ticks }
             }
             wire::CTRL_CRASH => {
-                let (ts_ns, ctx) = self.timed(&mut c)?;
+                let (ts_ns, ctx) = self.timed(c)?;
                 let kind = c.take(1, "crash kind")?[0];
                 let signal = c.u32("signal")? as i32;
                 let code = c.u32("signal code")? as i32;
@@ -388,7 +451,7 @@ impl<'c> Session<'c> {
                 }
             }
             wire::CTRL_SPAN_OPEN => {
-                let (ts_ns, ctx) = self.timed(&mut c)?;
+                let (ts_ns, ctx) = self.timed(c)?;
                 let site_id = c.u32("span site")?;
                 let id = c.u64("span ID")?;
                 let parent = c.u64("parent span")?;
@@ -396,7 +459,7 @@ impl<'c> Session<'c> {
                     .contract
                     .site(site_id)
                     .ok_or(DecodeError::UnknownSite {
-                        offset: base + pos,
+                        offset: c.base + c.start,
                         id: site_id,
                     })?;
                 Event::SpanOpen {
@@ -408,7 +471,7 @@ impl<'c> Session<'c> {
                 }
             }
             wire::CTRL_SPAN_CLOSE => {
-                let (ts_ns, ctx) = self.timed(&mut c)?;
+                let (ts_ns, ctx) = self.timed(c)?;
                 Event::SpanClose {
                     ts_ns,
                     ctx,
@@ -420,18 +483,21 @@ impl<'c> Session<'c> {
             }
             id => {
                 let site = self.contract.site(id).ok_or(DecodeError::UnknownSite {
-                    offset: base + pos,
+                    offset: c.base + c.start,
                     id,
                 })?;
-                let (ts_ns, ctx) = self.timed(&mut c)?;
-                let mut input = &bytes[c.pos.min(bytes.len())..];
+                let (ts_ns, ctx) = self.timed(c)?;
+                let mut input = &c.bytes[c.pos.min(c.bytes.len())..];
                 let before = input.len();
                 let mut args = Vec::with_capacity(usize::from(site.nargs));
                 for _ in 0..site.nargs {
-                    args.push(
-                        value::parse(&mut input)
-                            .map_err(|e: ValueError| c.bad(format!("{e:?}")))?,
-                    );
+                    match value::parse(&mut input) {
+                        Ok(v) => args.push(v),
+                        Err(e) => {
+                            c.short = e == ValueError::Truncated;
+                            return Err(c.bad(format!("{e:?}")));
+                        }
+                    }
                 }
                 c.pos += before - input.len();
                 Event::Record(Record {
@@ -442,7 +508,7 @@ impl<'c> Session<'c> {
                 })
             }
         };
-        Ok((ev, c.pos))
+        Ok(ev)
     }
 }
 

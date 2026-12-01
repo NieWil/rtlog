@@ -3,15 +3,18 @@
 //! ```text
 //! rtlog decode --contract app.contract.jsonl [--out text|json|perfetto] [-o FILE]
 //!              [--color auto|always|never] [--no-spans] [--force] app.rtlog
+//! rtlog decode --contract app.contract.jsonl --follow app.rtlog   # or - for stdin
 //! rtlog check  app.contract.jsonl
 //! rtlog contract --elf firmware.elf -o firmware.contract.jsonl
 //! rtlog verify --contract firmware.contract.jsonl firmware.bin
 //! ```
 
-use std::io::{IsTerminal, Write};
+use std::cell::Cell;
+use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-use rtlog_decode::{decode_with, journald, otlp, syslog, Contract, Options, Output};
+use rtlog_decode::{decode_with, follow, journald, otlp, syslog, Contract, Options, Output};
 
 const USAGE: &str = "usage:
   rtlog decode --contract <contract.jsonl> [-o <file>]
@@ -21,7 +24,8 @@ const USAGE: &str = "usage:
                [--start <time> | --epoch <time>] [--host <name>] [--app <name>]
                [--syslog-facility <name|0-23>] [--syslog-sd-id <name>]
                [--journald-socket <path>]
-               <stream.rtlog>
+               [--follow [--until-idle <seconds>]]
+               <stream.rtlog | ->
   rtlog check <contract.jsonl>
   rtlog contract --elf <binary> [-o <contract.jsonl>]
   rtlog verify --contract <contract.jsonl> <image>...
@@ -31,6 +35,10 @@ const USAGE: &str = "usage:
   ctx, level, module, file, line: --fields default,module,line adds the
   module and file:line to the usual line; all and none are accepted.
   Perfetto output opens in https://ui.perfetto.dev (Open trace file).
+  - as the stream reads standard input. --follow prints text lines as the
+  bytes arrive, in arrival order, and keeps waiting for a file to grow
+  (stop with Ctrl-C, or with --until-idle 5 once no byte came for 5 s); on
+  standard input it ends with the input.
   Syslog output is RFC 5424 lines; otlp-json is OpenTelemetry log records,
   one OTLP JSON object per line, for a collector. For these, --start is the
   wall-clock time of the capture's first event and --epoch that of the
@@ -66,6 +74,59 @@ fn write_stdout(s: &str) {
     let _ = std::io::stdout().lock().write_all(s.as_bytes());
 }
 
+/// How often a followed file is looked at again once its end is reached.
+const FOLLOW_POLL: Duration = Duration::from_millis(50);
+
+/// A reader that notes when it last returned bytes.
+struct Stamped<'a, R> {
+    inner: R,
+    last: &'a Cell<Instant>,
+}
+
+impl<R: Read> Read for Stamped<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            self.last.set(Instant::now());
+        }
+        Ok(n)
+    }
+}
+
+/// `rtlog decode --follow`: text lines as the stream arrives.
+fn follow_stream(
+    contract: &Contract,
+    path: &str,
+    out_file: Option<&str>,
+    opts: &Options,
+    until_idle: Option<Duration>,
+) -> Result<rtlog_decode::Decoded, String> {
+    let out: Box<dyn Write> = match out_file {
+        Some(f) => Box::new(std::fs::File::create(f).map_err(|e| format!("{f}: {e}"))?),
+        None => Box::new(std::io::stdout().lock()),
+    };
+    let stats = if path == "-" {
+        follow::follow(contract, std::io::stdin().lock(), out, opts, || false)
+    } else {
+        let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+        let last = Cell::new(Instant::now());
+        let input = Stamped {
+            inner: file,
+            last: &last,
+        };
+        // At the end of the file: wait for it to grow, unless it has been
+        // quiet for as long as --until-idle allows.
+        follow::follow(contract, input, out, opts, || {
+            if until_idle.is_some_and(|limit| last.get().elapsed() >= limit) {
+                return false;
+            }
+            std::thread::sleep(FOLLOW_POLL);
+            true
+        })
+    };
+    stats.map_err(|e| format!("{path}: {e}"))
+}
+
 fn load_contract(path: &str) -> Result<Contract, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     Contract::from_jsonl(&text).map_err(|e| format!("{path}: {e}"))
@@ -88,15 +149,31 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut otel = otlp::Config::default();
             let mut journal = journald::Config::default();
             let mut journal_socket: Option<String> = None;
+            let mut following = false;
+            let mut until_idle: Option<Duration> = None;
+            let mut out_named = false;
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 let mut value =
                     |flag: &str| it.next().cloned().ok_or(format!("{flag} needs a value"));
                 match a.as_str() {
                     "--contract" => contract = Some(value("--contract")?),
-                    "--json" => opts.output = Output::Json,
-                    "--perfetto" => opts.output = Output::Perfetto,
+                    "--json" => (opts.output, out_named) = (Output::Json, true),
+                    "--perfetto" => (opts.output, out_named) = (Output::Perfetto, true),
+                    "--follow" => following = true,
+                    "--until-idle" => {
+                        let v = value("--until-idle")?;
+                        until_idle = Some(
+                            v.parse::<f64>()
+                                .ok()
+                                .and_then(|s| Duration::try_from_secs_f64(s).ok())
+                                .ok_or(format!(
+                                    "--until-idle {v:?}: expected seconds, such as 5 or 0.5"
+                                ))?,
+                        );
+                    }
                     "--out" => {
+                        out_named = true;
                         opts.output = match value("--out")?.as_str() {
                             "text" => Output::Text,
                             "json" => Output::Json,
@@ -138,6 +215,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     }
                     "--syslog-sd-id" => sys.sd_id = value("--syslog-sd-id")?,
                     "--journald-socket" => {
+                        out_named = true;
                         opts.output = Output::Journald;
                         journal_socket = Some(value("--journald-socket")?);
                     }
@@ -151,9 +229,20 @@ fn run(args: &[String]) -> Result<(), String> {
                         })?;
                     }
                     "--force" => opts.force = true,
-                    s if s.starts_with('-') => return Err(format!("unknown option {s}\n{USAGE}")),
+                    s if s.starts_with('-') && s != "-" => {
+                        return Err(format!("unknown option {s}\n{USAGE}"))
+                    }
                     s => stream = Some(s.to_owned()),
                 }
+            }
+            if following && out_named && opts.output != Output::Text {
+                return Err(
+                    "--follow prints text lines; it cannot be combined with another output format"
+                        .to_owned(),
+                );
+            }
+            if until_idle.is_some() && !following {
+                return Err("--until-idle needs --follow".to_owned());
             }
             opts.color = match color.as_str() {
                 "always" => true,
@@ -167,16 +256,31 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             let contract = load_contract(&contract.ok_or(USAGE)?)?;
             let path = stream.ok_or(USAGE)?;
-            let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-            let d = match opts.output {
-                Output::Syslog => syslog::decode(&contract, &bytes, &opts, &sys),
-                Output::OtlpJson => otlp::decode(&contract, &bytes, &opts, &otel),
-                Output::Journald => journald::decode(&contract, &bytes, &opts, &journal),
-                _ => decode_with(&contract, &bytes, &opts),
-            }
-            .map_err(|e| format!("{path}: {e}"))?;
+            let d = if following {
+                follow_stream(&contract, &path, out_file.as_deref(), &opts, until_idle)?
+            } else {
+                let bytes = if path == "-" {
+                    let mut bytes = Vec::new();
+                    std::io::stdin()
+                        .lock()
+                        .read_to_end(&mut bytes)
+                        .map(|_| bytes)
+                } else {
+                    std::fs::read(&path)
+                }
+                .map_err(|e| format!("{path}: {e}"))?;
+                match opts.output {
+                    Output::Syslog => syslog::decode(&contract, &bytes, &opts, &sys),
+                    Output::OtlpJson => otlp::decode(&contract, &bytes, &opts, &otel),
+                    Output::Journald => journald::decode(&contract, &bytes, &opts, &journal),
+                    _ => decode_with(&contract, &bytes, &opts),
+                }
+                .map_err(|e| format!("{path}: {e}"))?
+            };
             let mut sent = None;
             match (&journal_socket, &out_file) {
+                // The lines were written as they were decoded.
+                _ if following => {}
                 (Some(socket), _) => {
                     let n =
                         send_to_journal(&d.text, socket).map_err(|e| format!("{socket}: {e}"))?;

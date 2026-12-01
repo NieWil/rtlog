@@ -140,3 +140,64 @@ fn truncated_and_corrupted_streams_never_panic() {
         let _ = decode(&c, &m, Output::Text, true);
     }
 }
+
+/// Events of a stream given to the live decoder in chunks of random sizes.
+fn followed<'c>(c: &'c Contract, bytes: &[u8], seed: &mut u64) -> Vec<Event<'c>> {
+    use rtlog_decode::follow::{Follower, Step};
+    let mut follower = Follower::new(c, true);
+    let mut events = Vec::new();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let n = (1 + rng(seed) as usize % 9).min(rest.len());
+        follower.feed(&rest[..n]);
+        rest = &rest[n..];
+        loop {
+            match follower.next() {
+                Ok(Some(Step::Event(e))) => events.push(e),
+                Ok(Some(Step::Gap { .. })) => {}
+                Ok(None) => break,
+                // A header error: nothing of the stream decodes.
+                Err(_) => return events,
+            }
+        }
+    }
+    let _ = follower.finish();
+    events
+}
+
+#[test]
+fn the_live_decoder_matches_the_whole_capture_however_the_bytes_arrive() {
+    let c = Contract::from_jsonl(CONTRACT).unwrap();
+    let v = vector(&c);
+    let whole: Vec<Event> = Decoder::new(&c, &v, false)
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(whole.len(), 4);
+    let mut seed = 0x2545_f491_4f6c_dd1d;
+    for _ in 0..200 {
+        assert_eq!(followed(&c, &v, &mut seed), whole);
+    }
+}
+
+#[test]
+fn the_live_decoder_never_panics_on_truncated_and_corrupted_streams() {
+    let c = Contract::from_jsonl(CONTRACT).unwrap();
+    let v = vector(&c);
+    let mut seed = 0x9e37_79b9_7f4a_7c15;
+    for cut in 0..=v.len() {
+        followed(&c, &v[..cut], &mut seed);
+    }
+    for _ in 0..20_000 {
+        let mut m = v.clone();
+        for _ in 0..1 + rng(&mut seed) % 4 {
+            let i = (rng(&mut seed) as usize) % m.len();
+            m[i] = rng(&mut seed) as u8;
+        }
+        if rng(&mut seed).is_multiple_of(4) {
+            let extra = (rng(&mut seed) % 700) as usize;
+            m.extend((0..extra).map(|_| rng(&mut seed) as u8));
+        }
+        followed(&c, &m, &mut seed);
+    }
+}

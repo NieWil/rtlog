@@ -5,6 +5,8 @@
 //! - [`decode`] / [`decode_with`]: a whole capture at once; [`stream::Decoder`]
 //!   event by event. After a damaged frame decoding resumes at the next resync
 //!   frame and the gap is reported.
+//! - [`follow`]: a stream that is still arriving (a growing file, a pipe),
+//!   decoded and printed as text line by line.
 //! - [`syslog`]: RFC 5424 lines for a syslog daemon or a log collector.
 //! - [`journald`]: systemd journal entries, for `systemd-journal-remote` or
 //!   a running journal.
@@ -34,6 +36,7 @@
 
 pub mod contract;
 pub mod elf;
+pub mod follow;
 pub mod journald;
 pub mod otlp;
 mod perfetto;
