@@ -15,7 +15,7 @@ manifest:
   projects:
     - name: rtlog
       url: https://github.com/NieWil/rtlog
-      revision: v0.3.0
+      revision: v0.3.1
       path: modules/lib/rtlog
 ```
 
