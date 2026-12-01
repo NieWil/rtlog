@@ -103,7 +103,7 @@ service:
       exporters: [debug]
 ```
 
-Each line is also a valid body for an OTLP/HTTP request (`POST /v1/logs`, `Content-Type: application/json`). `rtlog` does not send it itself yet; that, and following a capture while it grows in this format (`--follow` prints text only), are on the [roadmap](roadmap.md) (sections 10 and 12d).
+Each line is also a valid body for an OTLP/HTTP request (`POST /v1/logs`, `Content-Type: application/json`). `rtlog` does not send it itself yet; that, and following a capture while it grows in this format (`--follow` prints text or JSON lines), are on the [roadmap](roadmap.md) (sections 10 and 12d).
 
 The output is checked in CI field by field against the OTLP JSON encoding. It has not been run through a collector yet; if one refuses a line, please open an issue with the line.
 

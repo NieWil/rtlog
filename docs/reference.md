@@ -63,7 +63,7 @@ rtlog decode --contract <contract.jsonl> [options] <stream.rtlog | ->
 | `--no-spans` | Leave span open/close records out. |
 | `--fields <list>` | What a text line shows before the message: see [Choose what a text line shows](#choose-what-a-text-line-shows). |
 | `--force` | Decode even if the stream's contract hash does not match the contract. |
-| `--follow` | Print text lines while the stream arrives, and wait for more: see [Follow a stream](#follow-a-stream). Text output only. |
+| `--follow` | Print lines while the stream arrives, and wait for more: see [Follow a stream](#follow-a-stream). Text or JSON lines (`--json`). |
 | `--until-idle <seconds>` | With `--follow` on a file: stop once no byte arrived for this long (`5`, `0.5`). Without it, following a file ends with Ctrl-C. |
 | `--start <time>` | With `--out syslog`, `otlp-json` or `journald`: the wall-clock time of the capture's first event, as Unix seconds or an RFC 3339 time (`2026-11-17T09:30:00Z`). |
 | `--epoch <time>` | With `--out syslog`, `otlp-json` or `journald`: the wall-clock time of the target's time zero. Takes precedence over `--start`. With neither, the records carry no time of day. |
@@ -89,7 +89,7 @@ On a file it starts at the beginning, then looks at the file again every 50 ms f
 
 Lines come in arrival order. Without `--follow` the decoder sorts the whole capture by timestamp across contexts; a stream with no known end cannot be sorted, so two threads' lines can be a drain period apart from their true order. The timestamps printed are exact either way.
 
-A corrupted stretch is reported as a `GAP` line when the next resync frame arrives, and decoding goes on from there. The other output formats (`--out json` and the rest) are not available with `--follow`.
+A corrupted stretch is reported as a `GAP` line when the next resync frame arrives, and decoding goes on from there. With `--json` the lines are the [JSON lines](#json-lines-output) of a whole decode, for `jq` or a script: `rtlog decode --contract app.contract.jsonl --follow --json app.rtlog | jq 'select(.level == "warn")'`. A span is one line, written when it closes. Perfetto, syslog, OpenTelemetry and journald output are not available with `--follow`.
 
 ### `rtlog check`
 

@@ -1047,6 +1047,22 @@ fn follow_prints_standard_input_as_it_arrives_and_ends_with_it() {
 }
 
 #[test]
+fn follow_writes_the_json_lines_of_a_whole_decode() {
+    let dir = Scratch::new("follow-json");
+    let (contract, stream) = dir.contract_and_stream();
+    let whole = succeeded(&decode(&contract, &stream, &["--json"]));
+    let live = succeeded(&decode_stdin(&contract, capture(), &["--follow", "--json"]));
+    // The capture's records are from one thread, so both orders are the same.
+    let sorted = |text: &str| {
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        lines.sort();
+        lines
+    };
+    assert_eq!(sorted(&live), sorted(&whole));
+    assert!(live.contains(r#""message":"cli temp=81""#), "{live}");
+}
+
+#[test]
 fn follow_waits_for_a_file_to_grow_until_it_has_been_idle() {
     use std::io::{BufRead, BufReader, Write};
     let dir = Scratch::new("follow-file");
@@ -1102,9 +1118,20 @@ fn follow_writes_to_a_file_and_refuses_what_it_cannot_do() {
         .contains("cli temp=81"));
     assert!(text(&out.stderr).contains(&format!(" -> {}", target.display())));
 
-    let out = decode(&contract, &stream, &["--follow", "--out", "json"]);
+    for format in ["perfetto", "syslog", "otlp-json", "journald"] {
+        let out = decode(&contract, &stream, &["--follow", "--out", format]);
+        assert!(
+            failed(&out).contains("--follow prints text or JSON lines"),
+            "{out:?}"
+        );
+    }
+    let out = decode(
+        &contract,
+        &stream,
+        &["--follow", "--journald-socket", "/nonexistent"],
+    );
     assert!(
-        failed(&out).contains("--follow prints text lines"),
+        failed(&out).contains("--follow prints text or JSON lines"),
         "{out:?}"
     );
     let out = decode(

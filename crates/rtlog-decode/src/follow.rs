@@ -3,7 +3,7 @@
 //!
 //! [`Follower`] takes the bytes as they come and returns each event as soon as
 //! its frame is whole. [`follow`] reads from any [`Read`] and writes one text
-//! line per event, in arrival order: unlike [`decode_with`](crate::decode_with)
+//! or JSON line per event, in arrival order: unlike [`decode_with`](crate::decode_with)
 //! it cannot sort the contexts by timestamp, because the end of the stream is
 //! not known.
 //!
@@ -30,7 +30,7 @@ use std::io::{Read, Write};
 use rtlog::wire::{self, HEADER_LEN};
 
 use crate::stream::{DecodeError, Event, Partial, Session};
-use crate::{Contract, Decoded, Item, Options, TextRenderer};
+use crate::{Contract, Decoded, Item, JsonRenderer, Options, Output, TextRenderer};
 
 /// No frame is longer: a log record is at most [`rtlog::FRAME_MAX`] (259)
 /// bytes and a context name frame 265. A frame that is not whole within this
@@ -213,16 +213,23 @@ impl fmt::Display for FollowError {
 
 impl std::error::Error for FollowError {}
 
-/// Turns steps into text lines and counts them.
-struct Lines {
-    renderer: TextRenderer,
+/// Text lines or JSON lines.
+enum Renderer<'c> {
+    Text(Box<TextRenderer>),
+    Json(JsonRenderer<'c>),
+}
+
+/// Turns steps into output lines and counts them.
+struct Lines<'c> {
+    renderer: Renderer<'c>,
+    names: HashMap<u32, String>,
     last_ts: HashMap<u32, u64>,
     now_ns: u64,
     stats: Decoded,
 }
 
-impl Lines {
-    fn line(&mut self, step: Step<'_>) -> Option<String> {
+impl<'c> Lines<'c> {
+    fn line(&mut self, step: Step<'c>) -> Option<String> {
         let item = match step {
             Step::Event(Event::Record(r)) => {
                 self.stats.records += 1;
@@ -256,8 +263,11 @@ impl Lines {
                 Item::Dropped { ts_ns, ctx, count }
             }
             Step::Event(Event::CtxRegister { ctx, name }) => {
-                self.renderer.names.insert(ctx, name);
-                self.stats.contexts = self.renderer.names.len();
+                if let Renderer::Text(r) = &mut self.renderer {
+                    r.names.insert(ctx, name.clone());
+                }
+                self.names.insert(ctx, name);
+                self.stats.contexts = self.names.len();
                 return None;
             }
             Step::Event(Event::Crash { ts_ns, ctx, crash }) => {
@@ -282,7 +292,10 @@ impl Lines {
                 }
             }
         };
-        self.renderer.render(&item)
+        match &mut self.renderer {
+            Renderer::Text(r) => r.render(&item),
+            Renderer::Json(r) => r.render(&item, &self.names),
+        }
     }
 
     fn seen(&mut self, ctx: u32, ts_ns: u64) {
@@ -291,13 +304,15 @@ impl Lines {
     }
 }
 
-/// Decode `input` as it arrives and write one text line per event to `out`,
+/// Decode `input` as it arrives and write one line per event to `out`,
 /// flushed after every read, until the input ends.
 ///
 /// When a read returns no byte, `at_end` decides: `true` reads again (the
 /// caller waits first, to follow a file that grows), `false` stops. Lines are
-/// in arrival order. `opts.output` is not used: the output is text, with
-/// `opts.color`, `opts.spans` and `opts.fields`.
+/// in arrival order. With `opts.output` [`Output::Json`] they are the JSON
+/// lines of [`decode_with`](crate::decode_with) (a span is one line, written
+/// when it closes); with any other value they are text, with `opts.color`,
+/// `opts.spans` and `opts.fields`.
 ///
 /// The counters are in the result, whose `text` is empty; `error` is set when
 /// the input ended inside a frame or after a bad frame with no resync frame.
@@ -324,10 +339,16 @@ pub fn follow<R: Read, W: Write>(
         while let Some(step) = follower.next().map_err(FollowError::Decode)? {
             let lines = lines.get_or_insert_with(|| {
                 let mismatched = follower.mismatched().unwrap_or(false);
-                let mut renderer = TextRenderer::new(opts.color, opts.spans, mismatched, None);
-                renderer.fields = opts.fields;
+                let renderer = if opts.output == Output::Json {
+                    Renderer::Json(JsonRenderer::default())
+                } else {
+                    let mut text = TextRenderer::new(opts.color, opts.spans, mismatched, None);
+                    text.fields = opts.fields;
+                    Renderer::Text(Box::new(text))
+                };
                 Lines {
                     renderer,
+                    names: HashMap::new(),
                     last_ts: HashMap::new(),
                     now_ns: 0,
                     stats: Decoded::default(),
@@ -644,6 +665,44 @@ mod tests {
         );
         assert_eq!(stats.error, None);
         assert_eq!(ends, 2);
+    }
+
+    #[test]
+    fn follow_writes_json_lines_like_the_whole_capture_decoder() {
+        let c = contract();
+        let mut stream = whole_stream(&c);
+        stream.extend_from_slice(&[0x99, 0, 0, 0]);
+        stream.extend(resync(&c));
+        stream.extend_from_slice(&wire::CTRL_CRASH.to_le_bytes());
+        stream.extend_from_slice(&[1, 1, 1]);
+        stream.extend_from_slice(&[0; 4 + 4 + 8 + 8 + 1]);
+        let opts = Options {
+            output: Output::Json,
+            ..Options::default()
+        };
+        let mut out = Vec::new();
+        let stats = follow(&c, &stream[..], &mut out, &opts, || false).unwrap();
+        assert_eq!(stats.error, None);
+        let live = String::from_utf8(out).unwrap();
+        // One context, so arrival order is timestamp order: the same lines.
+        let whole = crate::decode_with(&c, &stream, &opts).unwrap();
+        let sorted = |text: &str| {
+            let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            lines.sort();
+            lines
+        };
+        assert_eq!(sorted(&live), sorted(&whole.text));
+        let types: Vec<String> = live
+            .lines()
+            .map(|l| {
+                serde_json::from_str::<serde_json::Value>(l).unwrap()["type"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(types, ["log", "span", "dropped", "gap", "crash"]);
+        assert!(live.contains(r#""ctx_name":"main""#), "{live}");
     }
 
     #[test]

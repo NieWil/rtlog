@@ -10,7 +10,7 @@ What rtlog does not do yet. The [specification](spec.md) describes only what is 
 - Per-module runtime levels (`RTLOG=mycrate::net=debug`), like `env_logger`.
 - `log` and `tracing` backends (`rtlog-log`, `rtlog-tracing`) so dependencies' logs flow into the same stream; a `defmt::Logger` for defmt-instrumented dependencies.
 - An `rtlog::init()` convenience for `std` applications (drain plus crash handler plus contract file in one call).
-- Contract delivery: a contract store keyed by hash (`~/.rtlog/contracts/`), optional contract embedded in the stream for `std` targets where size does not matter, and `--follow` on other outputs than text.
+- Contract delivery: a contract store keyed by hash (`~/.rtlog/contracts/`), optional contract embedded in the stream for `std` targets where size does not matter, and `--follow` on other outputs than text and JSON lines.
 
 ## 4. Contract and site IDs
 
@@ -62,7 +62,7 @@ What rtlog does not do yet. The [specification](spec.md) describes only what is 
 ## 9. Host decoder
 
 - A reorder window when merging contexts (today items are sorted by timestamp after decoding the whole capture; the stdout mode prints in arrival order).
-- Live mode: `rtlog decode --follow` on RTT, a serial port opened by `rtlog` itself and UDP (built: a growing file and standard input, text output; [reference](reference.md#follow-a-stream)); live JSON lines, and a reorder window so live lines are sorted across contexts.
+- Live mode: `rtlog decode --follow` on RTT, a serial port opened by `rtlog` itself and UDP (built: a growing file and standard input, text and JSON lines; [reference](reference.md#follow-a-stream)); a reorder window so live lines are sorted across contexts.
 - Contract auto-location by hash.
 - `cargo fuzz` targets for the decoder in CI (today: a mutation test over corrupted and truncated streams, `tests/malformed.rs`).
 

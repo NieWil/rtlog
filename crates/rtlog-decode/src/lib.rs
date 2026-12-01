@@ -47,7 +47,6 @@ pub mod syslog;
 pub mod value;
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 pub use contract::{Contract, ContractError, Kind, SiteInfo, Stripped, VERIFY_MIN_LEN};
 pub use stream::{Crash, DecodeError, Decoder, Event, Record, Session};
@@ -485,6 +484,81 @@ impl TextRenderer {
     }
 }
 
+/// Renders timeline items as JSON lines, one item at a time. Shared by the
+/// whole-capture decoder and the live mode. A span is one line, written when
+/// it closes.
+#[derive(Default)]
+pub(crate) struct JsonRenderer<'c> {
+    /// Open spans by ID: start, parent, name.
+    open: HashMap<u64, (u64, u64, &'c str)>,
+}
+
+impl<'c> JsonRenderer<'c> {
+    /// The JSON line for `item`, if it has one; `names` are the context names.
+    pub(crate) fn render(
+        &mut self,
+        item: &Item<'c>,
+        names: &HashMap<u32, String>,
+    ) -> Option<String> {
+        let name_of = |ctx: u32| {
+            names
+                .get(&ctx)
+                .cloned()
+                .unwrap_or_else(|| format!("ctx{ctx}"))
+        };
+        let line = match item {
+            Item::Record(r) => serde_json::json!({
+                "type": "log",
+                "ts_ns": r.ts_ns,
+                "ctx": r.ctx,
+                "ctx_name": name_of(r.ctx),
+                "level": r.site.level.as_str(),
+                "site": r.site.id,
+                "module": r.site.module,
+                "file": r.site.file,
+                "line": r.site.line,
+                "message": render::format(&r.site.fmt, &r.args),
+                "args": r.args,
+            }),
+            Item::SpanOpen {
+                ts_ns,
+                id,
+                parent,
+                name,
+                ..
+            } => {
+                self.open.insert(*id, (*ts_ns, *parent, name));
+                return None;
+            }
+            Item::SpanClose { ts_ns, ctx, id } => {
+                let (start, parent, name) = self.open.remove(id)?;
+                serde_json::json!({
+                    "type": "span", "ts_ns": start, "dur_ns": ts_ns - start, "ctx": ctx,
+                    "ctx_name": name_of(*ctx), "name": name, "id": id, "parent": parent,
+                })
+            }
+            Item::Dropped { ts_ns, ctx, count } => serde_json::json!({
+                "type": "dropped", "ts_ns": ts_ns, "ctx": ctx, "ctx_name": name_of(*ctx), "count": count,
+            }),
+            Item::Gap {
+                ts_ns,
+                offset,
+                reason,
+                skipped,
+            } => serde_json::json!({
+                "type": "gap", "ts_ns": ts_ns, "offset": offset, "reason": reason, "skipped": skipped,
+            }),
+            Item::Crash { ts_ns, ctx, crash } => serde_json::json!({
+                "type": "crash", "ts_ns": ts_ns, "ctx": ctx, "ctx_name": name_of(*ctx),
+                "kind": match crash.kind { 1 => "panic", 2 => "signal", 3 => "snapshot", _ => "unknown" },
+                "signal": crash.signal, "code": crash.code, "addr": crash.addr, "pc": crash.pc,
+                "message": crash.message, "description": crash.describe(),
+            }),
+        };
+        Some(line.to_string())
+    }
+}
+
 /// Where the target's clock sits in wall-clock time, for the exporters that
 /// write a time of day: target time `target` was wall-clock time `wall`
 /// (nanoseconds since 1970-01-01T00:00:00Z).
@@ -671,12 +745,6 @@ pub(crate) fn decode_inner(
         .map(Item::ts)
         .min()
         .unwrap_or(0);
-    let name_of = |ctx: u32| {
-        names
-            .get(&ctx)
-            .cloned()
-            .unwrap_or_else(|| format!("ctx{ctx}"))
-    };
 
     match opts.output {
         Output::Perfetto => result.text = perfetto::export(&items, &names, clock_hz),
@@ -688,69 +756,11 @@ pub(crate) fn decode_inner(
             result.text = syslog::export(&items, &names, mismatched, opts.spans, syslog)
         }
         Output::Json => {
-            let mut open: HashMap<u64, (u64, u64, &str)> = HashMap::new();
+            let mut r = JsonRenderer::default();
             for item in &items {
-                match item {
-                    Item::Record(r) => {
-                        let line = serde_json::json!({
-                            "type": "log",
-                            "ts_ns": r.ts_ns,
-                            "ctx": r.ctx,
-                            "ctx_name": name_of(r.ctx),
-                            "level": r.site.level.as_str(),
-                            "site": r.site.id,
-                            "module": r.site.module,
-                            "file": r.site.file,
-                            "line": r.site.line,
-                            "message": render::format(&r.site.fmt, &r.args),
-                            "args": r.args,
-                        });
-                        writeln!(result.text, "{line}").unwrap();
-                    }
-                    Item::SpanOpen {
-                        ts_ns,
-                        id,
-                        parent,
-                        name,
-                        ..
-                    } => {
-                        open.insert(*id, (*ts_ns, *parent, name));
-                    }
-                    Item::SpanClose { ts_ns, ctx, id } => {
-                        if let Some((start, parent, name)) = open.remove(id) {
-                            let line = serde_json::json!({
-                                "type": "span", "ts_ns": start, "dur_ns": ts_ns - start, "ctx": ctx,
-                                "ctx_name": name_of(*ctx), "name": name, "id": id, "parent": parent,
-                            });
-                            writeln!(result.text, "{line}").unwrap();
-                        }
-                    }
-                    Item::Dropped { ts_ns, ctx, count } => {
-                        let line = serde_json::json!({
-                            "type": "dropped", "ts_ns": ts_ns, "ctx": ctx, "ctx_name": name_of(*ctx), "count": count,
-                        });
-                        writeln!(result.text, "{line}").unwrap();
-                    }
-                    Item::Gap {
-                        ts_ns,
-                        offset,
-                        reason,
-                        skipped,
-                    } => {
-                        let line = serde_json::json!({
-                            "type": "gap", "ts_ns": ts_ns, "offset": offset, "reason": reason, "skipped": skipped,
-                        });
-                        writeln!(result.text, "{line}").unwrap();
-                    }
-                    Item::Crash { ts_ns, ctx, crash } => {
-                        let line = serde_json::json!({
-                            "type": "crash", "ts_ns": ts_ns, "ctx": ctx, "ctx_name": name_of(*ctx),
-                            "kind": match crash.kind { 1 => "panic", 2 => "signal", 3 => "snapshot", _ => "unknown" },
-                            "signal": crash.signal, "code": crash.code, "addr": crash.addr, "pc": crash.pc,
-                            "message": crash.message, "description": crash.describe(),
-                        });
-                        writeln!(result.text, "{line}").unwrap();
-                    }
+                if let Some(line) = r.render(item, &names) {
+                    result.text.push_str(&line);
+                    result.text.push('\n');
                 }
             }
         }

@@ -35,8 +35,8 @@ const USAGE: &str = "usage:
   ctx, level, module, file, line: --fields default,module,line adds the
   module and file:line to the usual line; all and none are accepted.
   Perfetto output opens in https://ui.perfetto.dev (Open trace file).
-  - as the stream reads standard input. --follow prints text lines as the
-  bytes arrive, in arrival order, and keeps waiting for a file to grow
+  - as the stream reads standard input. --follow prints text lines (JSON
+  lines with --json) as the bytes arrive, in arrival order, and keeps waiting for a file to grow
   (stop with Ctrl-C, or with --until-idle 5 once no byte came for 5 s); on
   standard input it ends with the input.
   Syslog output is RFC 5424 lines; otlp-json is OpenTelemetry log records,
@@ -93,7 +93,7 @@ impl<R: Read> Read for Stamped<'_, R> {
     }
 }
 
-/// `rtlog decode --follow`: text lines as the stream arrives.
+/// `rtlog decode --follow`: text or JSON lines as the stream arrives.
 fn follow_stream(
     contract: &Contract,
     path: &str,
@@ -151,15 +151,14 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut journal_socket: Option<String> = None;
             let mut following = false;
             let mut until_idle: Option<Duration> = None;
-            let mut out_named = false;
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 let mut value =
                     |flag: &str| it.next().cloned().ok_or(format!("{flag} needs a value"));
                 match a.as_str() {
                     "--contract" => contract = Some(value("--contract")?),
-                    "--json" => (opts.output, out_named) = (Output::Json, true),
-                    "--perfetto" => (opts.output, out_named) = (Output::Perfetto, true),
+                    "--json" => opts.output = Output::Json,
+                    "--perfetto" => opts.output = Output::Perfetto,
                     "--follow" => following = true,
                     "--until-idle" => {
                         let v = value("--until-idle")?;
@@ -173,7 +172,6 @@ fn run(args: &[String]) -> Result<(), String> {
                         );
                     }
                     "--out" => {
-                        out_named = true;
                         opts.output = match value("--out")?.as_str() {
                             "text" => Output::Text,
                             "json" => Output::Json,
@@ -215,7 +213,6 @@ fn run(args: &[String]) -> Result<(), String> {
                     }
                     "--syslog-sd-id" => sys.sd_id = value("--syslog-sd-id")?,
                     "--journald-socket" => {
-                        out_named = true;
                         opts.output = Output::Journald;
                         journal_socket = Some(value("--journald-socket")?);
                     }
@@ -235,9 +232,9 @@ fn run(args: &[String]) -> Result<(), String> {
                     s => stream = Some(s.to_owned()),
                 }
             }
-            if following && out_named && opts.output != Output::Text {
+            if following && !matches!(opts.output, Output::Text | Output::Json) {
                 return Err(
-                    "--follow prints text lines; it cannot be combined with another output format"
+                    "--follow prints text or JSON lines; it cannot be combined with another output format"
                         .to_owned(),
                 );
             }
