@@ -42,6 +42,20 @@ C and C++: `rtlog_set_level(RTLOG_LEVEL_WARN)` with `RTLOG_LEVEL_TRACE` … `RTL
 
 The `strip` feature (with or without `std`, ELF targets) keeps descriptors and format strings out of the shipped image; the contract then comes from `rtlog contract --elf` only. See [Ship without the format strings](strip.md).
 
+The `log` feature adds `rtlog::log_bridge`, for the records your dependencies write with the [`log`](https://docs.rs/log) crate:
+
+```toml
+rtlog = { version = "0.3", features = ["log"] }
+```
+
+```rust
+rtlog::log_bridge::init()?;            // rtlog becomes the process's `log` logger
+log::warn!(target: "net", "retry {} of {}", 2, 5);
+// decoded: 0.000120 [main] WARN  net: retry 2 of 5
+```
+
+A bridged record goes into the calling thread's ring like any other, keeps its level and its target, and is filtered by rtlog's level (`RTLOG`, `rtlog::set_level`). It does not cost what an rtlog call costs: `log` gives a logger an already built message, so the bridge formats it on the calling thread, into a 131-byte buffer on the stack, and sends it as a string. There is no lock, no allocation by rtlog and no I/O on that thread. The message is cut at 127 bytes and the target at 100; the file and line shown are the bridge's, not the `log` call's. Write your own records with the rtlog macros and keep the bridge for code you do not own.
+
 Other runtime calls (`std`): `rtlog::set_context_name("motor")` names the calling thread's context in the output; `rtlog::stats()` returns live contexts and drop counts; `rtlog::set_clock(now, hz)` installs your own clock.
 
 ## The `rtlog` command

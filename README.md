@@ -174,7 +174,7 @@ Every output format is an exporter in the decoder, so adding one costs the progr
 
 ## Status
 
-v0.3 preview. Every CI run tests Rust, C and C++ on Linux, macOS and Windows, Rust on arm64, ARMv7, RISC-V and x86 under QEMU, and the Zephyr module on an emulated Cortex-M3. Each run also includes a 2-minute soak test, Miri, and Thread and Address sanitizers. Not yet there: `derive(Log)`, the `log` / `tracing` / `defmt` bridges and per-module levels. [Roadmap →](https://github.com/NieWil/rtlog/blob/main/docs/roadmap.md)
+v0.3 preview. Every CI run tests Rust, C and C++ on Linux, macOS and Windows, Rust on arm64, ARMv7, RISC-V and x86 under QEMU, and the Zephyr module on an emulated Cortex-M3. Each run also includes a 2-minute soak test, Miri, and Thread and Address sanitizers. Not yet there: `derive(Log)`, the `tracing` and `defmt` bridges and per-module levels. [Roadmap →](https://github.com/NieWil/rtlog/blob/main/docs/roadmap.md)
 
 ## Licence
 

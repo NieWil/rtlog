@@ -33,6 +33,8 @@ rtlog::set_clock(dwt_cycles, 168_000_000);    // no_std clock; std uses TSC / CN
 rtlog::set_level(Level::Info);                // runtime level, one atomic store
 rtlog::set_spans(false);                      // spans on or off, independent of the level
 rtlog::set_context_name("control");           // std: name the calling thread's track
+rtlog::log_bridge::init()?;                   // feature `log`: records of the `log` crate join the stream;
+                                              // their message is formatted on the calling thread
 
 // Draining: pick one
 rtlog::spawn_drain(transport, period);        // std: dedicated thread, opt-in

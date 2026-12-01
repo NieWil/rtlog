@@ -24,7 +24,7 @@ Run what CI runs for the parts you touched. All must pass; none may be loosened 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps   # every public item documented
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --features rtlog/log   # every public item documented
 cargo test --workspace
 cargo build -p rtlog --no-default-features --target thumbv7em-none-eabihf --release   # no_std
 python3 scripts/spec_check.py                                  # real-time, wire, usability rules

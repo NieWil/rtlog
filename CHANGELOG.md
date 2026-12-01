@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-## v0.3.1 — live decoding with `--follow`, board benchmark against defmt
+## v0.3.1 — live decoding with `--follow`, `log` bridge, board benchmark against defmt
 
-Nothing changes for existing code: the wire format, the log macros and every public type are as in v0.3.0. `rtlog-decode` gains the `follow` module and the CLI three options.
+Nothing changes for existing code: the wire format, the log macros and every public type are as in v0.3.0. `rtlog-decode` gains the `follow` module and the CLI three options; `rtlog` gains the optional `log` feature.
 
 - **Live decoding:** `rtlog decode --follow` prints text lines, or JSON lines with `--json`, while the stream arrives. On a file it waits for the file to grow (until Ctrl-C, or until `--until-idle <seconds>` passed without a byte); on standard input (`-` as the stream) it ends with the input, so `cat /dev/ttyACM0 | rtlog decode --contract fw.contract.jsonl --follow -` shows a board's log as it runs. Lines are in arrival order; a frame that is not whole yet waits for its bytes, and a corrupted stretch becomes a `GAP` line at the next resync frame. Perfetto, syslog, OpenTelemetry and journald output need the whole capture and are refused with `--follow`. Library: `rtlog_decode::follow::{Follower, follow}`. Roadmap 12d.1.
+- **`log` bridge:** with the new `log` feature, `rtlog::log_bridge::init()` makes rtlog the process's logger for the `log` crate, so the records your dependencies write with `log::info!` and the others go into the same stream, with their level and target, filtered by rtlog's level. The message is formatted on the calling thread into a buffer on its stack (that is how `log` works) and sent as a string, cut at 127 bytes; no lock, no allocation by rtlog and no I/O on that thread. `rtlog::log_bridge::Bridge` is the `log::Log` implementation, to combine with another logger.
 - `rtlog decode` reads the stream from standard input when it is given `-`, with every output format.
 - **Board benchmark against defmt** (`bench/nucleo-l432kc`, roadmap 12b.2): a bare-metal firmware for the NUCLEO-L432KC that times the same four log calls through rtlog's `no_std` path and through defmt with defmt-rtt (DWT cycles at 80 MHz, 256 observations per case, CSV on the ST-LINK serial port, the format of the Zephyr sample). `scripts/defmt_bench.py` builds the images and compares footprints: for four call sites defmt needs 2,536 bytes of flash above the harness and rtlog 4,128 (3,892 stripped) at `opt-level = 3`, and 964 against 2,132 (1,896) at `opt-level = "s"`; RAM is equal within 8 bytes. The cycle counts need a run on the board and are not measured yet ([guide](docs/stm32-defmt.md)). CI builds the firmware.
 

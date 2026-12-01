@@ -16,6 +16,8 @@
 //!   thread, `contract`, and on Unix and Windows the `crash` handler.
 //! - `default-features = false`: `no_std`, no allocation; static [`Ring`]s and
 //!   explicit producers (`info!(to: &mut producer, ...)`).
+//! - Feature `log`: `log_bridge`, which sends the records of the `log` crate
+//!   (your dependencies' logs) into the same stream.
 //! - Feature `strip`: descriptors and format strings go into two sections
 //!   (`linkme_SITES`, `rtlog_strs`) that a linker script keeps out of the
 //!   loaded image, so they cost no flash and do not ship; see the
@@ -63,6 +65,8 @@ pub mod wire;
 pub mod contract;
 #[cfg(all(feature = "std", any(unix, windows)))]
 pub mod crash;
+#[cfg(feature = "log")]
+pub mod log_bridge;
 #[cfg(feature = "std")]
 mod runtime;
 

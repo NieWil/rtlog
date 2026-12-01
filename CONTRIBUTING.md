@@ -59,7 +59,7 @@ A failing check is fixed in the code, never by loosening the tool's configuratio
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --features rtlog/log
 cargo test --workspace
 python3 scripts/spec_check.py
 scripts/c_e2e.sh gcc g++

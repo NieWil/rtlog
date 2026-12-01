@@ -8,7 +8,7 @@ What rtlog does not do yet. The [specification](spec.md) describes only what is 
 - A `Display` / `Debug` escape hatch (`{:display}`, `{:debug}`, `std` only): format into a stack buffer, send as a capped dynamic string, lint-warned.
 - Interned static strings (`intern!`, `&'static str` literals as a 4-byte ID).
 - Per-module runtime levels (`RTLOG=mycrate::net=debug`), like `env_logger`.
-- `log` and `tracing` backends (`rtlog-log`, `rtlog-tracing`) so dependencies' logs flow into the same stream; a `defmt::Logger` for defmt-instrumented dependencies.
+- A `tracing` backend (`rtlog-tracing`) so dependencies' spans and events flow into the same stream; a `defmt::Logger` for defmt-instrumented dependencies. The `log` backend is built as the `log` feature of `rtlog` (`rtlog::log_bridge`, [reference](reference.md#cargo-features-and-platforms)); left to do there: the `log` call's own file and line instead of the bridge's, and `log`'s key-value pairs.
 - An `rtlog::init()` convenience for `std` applications (drain plus crash handler plus contract file in one call).
 - Contract delivery: a contract store keyed by hash (`~/.rtlog/contracts/`), optional contract embedded in the stream for `std` targets where size does not matter, and `--follow` on other outputs than text and JSON lines.
 
@@ -68,7 +68,7 @@ What rtlog does not do yet. The [specification](spec.md) describes only what is 
 
 ## 10. Ecosystem bridges
 
-Target-side: the `log`, `tracing` and `defmt` backends listed under section 0.
+Target-side: the `tracing` and `defmt` backends listed under section 0 (`log` is built).
 
 Host-side: more exporters. An exporter is an output format of the decoder (`rtlog decode --out <format>`, `rtlog_decode::Output`). It runs on the host after decoding, so it adds no code and no cost to the program that logs. Today: text, JSON lines, Perfetto, syslog lines ([guide](syslog.md)), OpenTelemetry log records ([guide](opentelemetry.md)) and systemd journal entries ([guide](journald.md)). Each step below is one pull request:
 
@@ -172,7 +172,7 @@ They come after the `.deb` files the release workflow builds today (`rtlog`, `rt
 
 ## Release plan
 
-1. **v0.4**: `derive(Log)` and the `Display` escape hatch; the `log` bridge; inline-capture support or a `{name}` rewrite; sending syslog lines to a daemon (section 10, step 1); printf-style placeholders in C and the Zephyr reference application measured and ported (12a.1–3); README screenshot and package-manager installs for the CLI (12e.1–2, 12f.1–2).
+1. **v0.4**: `derive(Log)` and the `Display` escape hatch; inline-capture support or a `{name}` rewrite; sending syslog lines to a daemon (section 10, step 1); printf-style placeholders in C and the Zephyr reference application measured and ported (12a.1–3); README screenshot and package-manager installs for the CLI (12e.1–2, 12f.1–2).
 2. **v0.5**: `tracing` bridge; per-module levels; contract store by hash; `DropOldest`; the defmt firmware and the Linux service ported (12a.4–5); host comparison harness (12b.1); `--follow` on serial and RTT (12d.2–3); OTLP over HTTP (section 10, step 2); distribution package names, RPM packages and the apt and dnf repositories (12g.1–3).
 3. **v0.6**: MCU crash capture; UDP and shared-memory transports; `elf16` IDs; Cortex-M cycle test on hardware; board comparison against defmt and Zephyr logging (12b.2); `cargo rtlog run` (12d.4); vcpkg, Conan and Zephyr module listing (12e.3–4); spans as OpenTelemetry traces (section 10, step 3); AUR and Yocto layer (12g.4).
 4. **v1.0**: wire format frozen, contract schema versioned and the stability promise written (12f.5), bench suite published with a hardware-measured Cortex-M budget and the reference-application table per release (12a.6, 12b.3). After it, submission to Debian, Fedora and EPEL, Arch and meta-openembedded (12g.5).

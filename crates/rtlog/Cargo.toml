@@ -18,9 +18,13 @@ std = []
 # sections out of the loaded image, and rtlog never reads a descriptor at run
 # time. Enable it in the final binary only; see docs/strip.md.
 strip = []
+# `rtlog::log_bridge`: records written with the `log` crate (by dependencies)
+# go into the rtlog stream. The message is formatted on the calling thread.
+log = ["std", "dep:log"]
 
 [dependencies]
 linkme = "0.3"
+log = { version = "0.4", optional = true }
 
 # Crash handler (signals or exceptions, open/write) on Unix and Windows with
 # `std`; never on bare metal.
@@ -29,6 +33,9 @@ libc = { version = "0.2", default-features = false }
 
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+
+[package.metadata.docs.rs]
+features = ["log"]
 
 [[bench]]
 name = "log_call"
