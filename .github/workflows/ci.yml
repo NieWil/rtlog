@@ -375,9 +375,13 @@ jobs:
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: size/mcu
+          workspaces: |
+            size/mcu
+            bench/nucleo-l432kc
       - run: python3 scripts/size_report.py --out size.md
       - run: cat size.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Board benchmark against defmt builds; footprints
+        run: python3 scripts/defmt_bench.py | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: size-report

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Board benchmark against defmt** (`bench/nucleo-l432kc`, roadmap 12b.2): a bare-metal firmware for the NUCLEO-L432KC that times the same four log calls through rtlog's `no_std` path and through defmt with defmt-rtt (DWT cycles at 80 MHz, 256 observations per case, CSV on the ST-LINK serial port, the format of the Zephyr sample). `scripts/defmt_bench.py` builds the images and compares footprints: for four call sites defmt needs 2,536 bytes of flash above the harness and rtlog 4,128 (3,892 stripped) at `opt-level = 3`, and 964 against 2,132 (1,896) at `opt-level = "s"`; RAM is equal within 8 bytes. The cycle counts need a run on the board and are not measured yet ([guide](docs/stm32-defmt.md)). CI builds the firmware.
+
 ## v0.3.0 — macOS and Windows, stripped builds, syslog, journald and OpenTelemetry exporters
 
 The minor version changes because two public types of `rtlog-decode` grew: `Output` has three new variants and `Options` and `stdout::Config` a new field `fields`. Code that matches on `Output` without a wildcard arm, or builds `Options` or `Config` listing every field, needs a small change. The wire format is unchanged: captures from 0.2 decode with 0.3, and the decoder accepts a contract hash of 0 in the stream header as "not stated" (stripped builds write it).

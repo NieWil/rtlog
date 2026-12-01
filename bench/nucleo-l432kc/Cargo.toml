@@ -1,0 +1,37 @@
+# Cycle and footprint benchmark for the ST NUCLEO-L432KC (STM32L432KC,
+# Cortex-M4F at 80 MHz): the same log calls through rtlog's `no_std` path and
+# through defmt with defmt-rtt. Not part of the host workspace. See
+# docs/stm32-defmt.md.
+[package]
+name = "rtlog-bench-l432kc"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[features]
+# Exactly one of these per build.
+baseline = []
+rtlog = ["dep:rtlog"]
+# rtlog with descriptors and format strings kept out of the image.
+rtlog-strip = ["rtlog", "rtlog/strip"]
+defmt = ["dep:defmt", "dep:defmt-rtt"]
+# With a logger: only the four cases rtlog and defmt share (size comparison).
+footprint = []
+
+[dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+panic-halt = "1"
+rtlog = { path = "../../crates/rtlog", default-features = false, optional = true }
+defmt = { version = "1", optional = true }
+defmt-rtt = { version = "1", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false
+panic = "abort"
